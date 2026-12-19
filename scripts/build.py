@@ -190,11 +190,12 @@ def build():
         )
     )
 
-    header = "#EXTM3U"
+    EPG_URL = "https://teleonline.github.io/epg/epg.xml.gz"
 
-    if guides:
-        header += ' x-tvg-url="' + ",".join(sorted(guides)) + '"'
-
+header = (
+    f'#EXTM3U url-tvg="{EPG_URL}" '
+    f'x-tvg-url="{EPG_URL}"'
+)
     output = [header]
 
     for entry in all_entries:
