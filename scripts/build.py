@@ -9,63 +9,63 @@ OUT.mkdir(exist_ok=True)
 EPG = "https://teleonline.github.io/epg/epg.xml.gz"
 
 SOURCES = [
-    (
-        "LIVE",
-        "https://biskyt.github.io/legalFreeIPTVplaylist/live.m3u"
-    ),
-    (
-        "MOVIES",
-        "https://biskyt.github.io/legalFreeIPTVplaylist/movies.m3u"
-    ),
-    (
-        "MOVIES",
-        "https://raw.githubusercontent.com/OnlineM3U/publicdomainm3u/main/movies.m3u"
-    ),
-    (
-        "SERIES",
-        "https://raw.githubusercontent.com/OnlineM3U/publicdomainm3u/main/series.m3u"
-    ),
+    "https://theitguyglobal.github.io/legalFreeIPTVplaylist/playlist.m3u",
 ]
 
 def download(url):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "WorldwideIPTVBuilder/1.0"}
+        headers={"User-Agent": "WorldwideIPTVBuilder/2.0"}
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with urllib.request.urlopen(request, timeout=90) as response:
         return response.read().decode(
             "utf-8-sig", errors="replace"
         )
 
-def attribute(line, name, default="Unknown"):
+def get_attr(line, name):
     match = re.search(
-        rf'{re.escape(name)}="([^"]*)"', line
+        rf'\b{re.escape(name)}="([^"]*)"', line
     )
-    return match.group(1).strip() if match else default
+    return match.group(1).strip() if match else ""
+
+def set_attr(line, name, value):
+    pattern = rf'\b{re.escape(name)}="[^"]*"'
+    replacement = f'{name}="{value}"'
+
+    if re.search(pattern, line):
+        return re.sub(pattern, lambda _: replacement, line, count=1)
+
+    prefix, separator, title = line.partition(",")
+    if not separator:
+        return line
+
+    return f'{prefix} {replacement},{title}'
 
 def build():
     entries = []
     seen = set()
     errors = []
 
-    for content_type, url in SOURCES:
+    for url in SOURCES:
         try:
-            source = download(url)
-            lines = source.splitlines()
+            lines = download(url).splitlines()
             i = 0
 
             while i < len(lines):
-                line = lines[i].strip()
+                info = lines[i].strip()
 
-                if not line.startswith("#EXTINF:"):
+                if not info.startswith("#EXTINF:"):
                     i += 1
                     continue
 
-                info = line
                 media = None
 
                 for j in range(i + 1, len(lines)):
                     candidate = lines[j].strip()
+
+                    if candidate.startswith("#EXTVLCOPT:"):
+                        continue
+
                     if candidate and not candidate.startswith("#"):
                         media = candidate
                         i = j
@@ -75,49 +75,40 @@ def build():
                     i += 1
                     continue
 
+                i += 1
+
                 if media in seen:
-                    i += 1
                     continue
 
                 seen.add(media)
 
-                country = attribute(info, "tvg-country")
-                language = attribute(info, "tvg-language")
-                category = attribute(
-                    info, "group-title", content_type
+                content_type = get_attr(info, "tvg-type") or "live"
+                country = get_attr(info, "tvg-country") or "Unknown"
+                language = get_attr(info, "tvg-language") or "Unknown"
+                category = get_attr(info, "group-title") or "General"
+
+                if content_type == "movie":
+                    section = "Movies"
+                elif content_type == "series":
+                    section = "Series"
+                else:
+                    section = "Live"
+
+                group = (
+                    f"{section} | {country} | "
+                    f"{language} | {category}"
                 )
 
-                if category == "Unknown":
-                    category = content_type
-
-                group = " | ".join([
-                    content_type,
-                    country,
-                    language,
-                    category
-                ])
-
-                info = re.sub(
-                    r'group-title="[^"]*"',
-                    '',
-                    info
-                )
-
-                info = info.replace(
-                    "#EXTINF:",
-                    '#EXTINF: group-title="' + group + '" ',
-                    1
-                )
+                info = set_attr(info, "group-title", group)
 
                 entries.extend([info, media])
-                i += 1
 
         except Exception as error:
             errors.append(f"{url}: {error}")
 
     header = (
-        '#EXTM3U x-tvg-url="' + EPG + '"\n'
-        '#PLAYLIST: Worldwide Legal IPTV\n'
+        f'#EXTM3U url-tvg="{EPG}"\n'
+        "#PLAYLIST: Worldwide Legal IPTV\n"
     )
 
     playlist = header + "\n".join(entries) + "\n"
