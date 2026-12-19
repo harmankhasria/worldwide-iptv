@@ -187,15 +187,14 @@ def build():
             e["language"],
             e["category"],
             e["title"],
-        )
-    )
 
     EPG_URL = "https://teleonline.github.io/epg/epg.xml.gz"
 
-header = (
-    f'#EXTM3U url-tvg="{EPG_URL}" '
-    f'x-tvg-url="{EPG_URL}"'
-)
+    header = (
+        f'#EXTM3U url-tvg="{EPG_URL}" '
+        f'x-tvg-url="{EPG_URL}"'
+    )
+
     output = [header]
 
     for entry in all_entries:
