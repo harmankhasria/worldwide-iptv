@@ -14,13 +14,20 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
@@ -29,11 +36,14 @@ jobs:
 
       - name: Prepare website
         run: |
+          mkdir -p dist
           echo '<h1>Worldwide IPTV</h1>' > dist/index.html
+          echo '<p>Worldwide free legal IPTV playlist.</p>' >> dist/index.html
           echo '<a href="playlist.m3u">Open playlist</a>' >> dist/index.html
           touch dist/.nojekyll
 
-      - uses: actions/upload-pages-artifact@v3
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
@@ -42,5 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
+
     steps:
-      - uses: actions/deploy-pages@v4
+      - name: Deploy
+        uses: actions/deploy-pages@v4
