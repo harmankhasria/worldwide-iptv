@@ -8,80 +8,59 @@ from collections import Counter
 OUT = Path("dist")
 OUT.mkdir(parents=True, exist_ok=True)
 
+EPG_URL = "https://teleonline.github.io/epg/epg.xml.gz"
+
 SOURCES = [
-    {
-        "name": "Nexonic Live",
-        "url": "https://nexonic-technologies.github.io/nexonic-iptv/playlists/all.m3u",
-        "type": "LIVE TV",
-    },
-    {
-        "name": "IPTV Org Live",
-        "url": "https://iptv-org.github.io/iptv/index.m3u",
-        "type": "LIVE TV",
-    },
-    {
-        "name": "Nexonic Movies",
-        "url": "https://nexonic-technologies.github.io/nexonic-iptv/playlists/vod/movies.m3u",
-        "type": "MOVIES",
-    },
-    {
-        "name": "Nexonic Series",
-        "url": "https://nexonic-technologies.github.io/nexonic-iptv/playlists/vod/series.m3u",
-        "type": "SERIES",
-    },
-    {
-        "name": "Public Domain Movies",
-        "url": "https://raw.githubusercontent.com/OnlineM3U/publicdomainm3u/main/movies.m3u",
-        "type": "MOVIES",
-    },
-    {
-        "name": "Public Domain Series",
-        "url": "https://raw.githubusercontent.com/OnlineM3U/publicdomainm3u/main/series.m3u",
-        "type": "SERIES",
-    },
+    ("Nexonic Live", "https://nexonic-technologies.github.io/nexonic-iptv/playlists/all.m3u", "LIVE TV"),
+    ("IPTV Org Live", "https://iptv-org.github.io/iptv/index.m3u", "LIVE TV"),
+    ("Nexonic Movies", "https://nexonic-technologies.github.io/nexonic-iptv/playlists/vod/movies.m3u", "MOVIES"),
+    ("Nexonic Series", "https://nexonic-technologies.github.io/nexonic-iptv/playlists/vod/series.m3u", "SERIES"),
+    ("Public Domain Movies", "https://raw.githubusercontent.com/OnlineM3U/publicdomainm3u/main/movies.m3u", "MOVIES"),
+    ("Public Domain Series", "https://raw.githubusercontent.com/OnlineM3U/publicdomainm3u/main/series.m3u", "SERIES"),
 ]
 
 ORDER = {"LIVE TV": 0, "MOVIES": 1, "SERIES": 2}
 
+
 def download(url):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "WorldwideIPTVBuilder/4.0"}
+        headers={"User-Agent": "WorldwideIPTVBuilder/5.0"}
     )
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read().decode("utf-8-sig", errors="replace")
 
-def attr(line, name, default="Unknown"):
+
+def get_attr(line, name, default="Unknown"):
     match = re.search(
         rf'\b{re.escape(name)}="([^"]*)"', line
     )
     return match.group(1).strip() if match else default
 
+
 def set_attr(line, name, value):
     value = value.replace('"', "'").replace(",", " ")
     pattern = rf'\b{re.escape(name)}="[^"]*"'
-    replacement = f'{name}="{value}"'
 
     if re.search(pattern, line):
-        return re.sub(pattern, lambda _: replacement, line, count=1)
+        return re.sub(
+            pattern,
+            lambda _: f'{name}="{value}"',
+            line,
+            count=1
+        )
 
-    prefix, sep, title = line.partition(",")
-    if not sep:
+    prefix, separator, title = line.partition(",")
+    if not separator:
         return line
-    return f'{prefix} {replacement},{title}'
 
-def parse(text, forced_type):
+    return f'{prefix} {name}="{value}",{title}'
+
+
+def parse_playlist(text, content_type):
     lines = text.splitlines()
-    results = []
-    guides = set()
+    entries = []
     i = 0
-
-    for line in lines:
-        if line.strip().startswith("#EXTM3U"):
-            for key in ("url-tvg", "x-tvg-url"):
-                value = attr(line, key, "")
-                if value:
-                    guides.update(value.split(","))
 
     while i < len(lines):
         line = lines[i].strip()
@@ -115,27 +94,19 @@ def parse(text, forced_type):
         if not stream:
             continue
 
-        content = forced_type
-
-        country = attr(info, "tvg-country")
-        language = attr(info, "tvg-language")
-        category = attr(info, "group-title", "General")
-
-        if country == "Unknown":
-            country = "Unknown"
-        if language == "Unknown":
-            language = "Unknown"
+        country = get_attr(info, "tvg-country")
+        language = get_attr(info, "tvg-language")
+        category = get_attr(info, "group-title", "General")
 
         group = (
-            f"{content} | {country} | "
+            f"{content_type} | {country} | "
             f"{language} | {category}"
         )
 
         info = set_attr(info, "group-title", group)
-        info = set_attr(info, "tvg-type", content.lower().replace(" ", ""))
 
-        results.append({
-            "type": content,
+        entries.append({
+            "type": content_type,
             "country": country.lower(),
             "language": language.lower(),
             "category": category.lower(),
@@ -144,51 +115,46 @@ def parse(text, forced_type):
             "lines": [info] + extras + [stream],
         })
 
-    return results, guides
+    return entries
+
 
 def build():
-    all_entries = []
+    entries = []
     seen = set()
     errors = []
     source_counts = Counter()
-    guides = set()
 
-    for source in SOURCES:
+    for name, url, content_type in SOURCES:
         try:
-            text = download(source["url"])
-            entries, source_guides = parse(text, source["type"])
-
-            guides.update(source_guides)
+            data = download(url)
+            source_entries = parse_playlist(data, content_type)
 
             added = 0
 
-            for entry in entries:
-                key = entry["url"]
-
-                if key in seen:
+            for entry in source_entries:
+                if entry["url"] in seen:
                     continue
 
-                seen.add(key)
-                all_entries.append(entry)
-                source_counts[source["name"]] += 1
+                seen.add(entry["url"])
+                entries.append(entry)
+                source_counts[name] += 1
                 added += 1
 
-            print(source["name"], "added:", added)
+            print(f"{name}: {added} entries")
 
         except Exception as error:
-            message = f'{source["name"]}: {error}'
-            errors.append(message)
-            print("SOURCE ERROR:", message)
+            errors.append(f"{name}: {error}")
+            print(f"SOURCE ERROR: {name}: {error}")
 
-    all_entries.sort(
+    entries.sort(
         key=lambda e: (
             ORDER.get(e["type"], 9),
             e["country"],
             e["language"],
             e["category"],
             e["title"],
-
-    EPG_URL = "https://teleonline.github.io/epg/epg.xml.gz"
+        )
+    )
 
     header = (
         f'#EXTM3U url-tvg="{EPG_URL}" '
@@ -197,7 +163,7 @@ def build():
 
     output = [header]
 
-    for entry in all_entries:
+    for entry in entries:
         output.extend(entry["lines"])
 
     playlist = "\n".join(output) + "\n"
@@ -210,16 +176,16 @@ def build():
         playlist, encoding="utf-8"
     )
 
-    counts = Counter(e["type"] for e in all_entries)
+    counts = Counter(e["type"] for e in entries)
 
     report = [
         "Build time: " + datetime.now(timezone.utc).isoformat(),
-        "Total entries: " + str(len(all_entries)),
+        "Total entries: " + str(len(entries)),
         "Unique streams: " + str(len(seen)),
         "Live TV: " + str(counts["LIVE TV"]),
         "Movies: " + str(counts["MOVIES"]),
         "Series: " + str(counts["SERIES"]),
-        "EPG feed URLs: " + str(len(guides)),
+        "EPG URL: " + EPG_URL,
         "",
         "SOURCE COUNTS:",
     ]
@@ -236,8 +202,9 @@ def build():
 
     print("\n".join(report))
 
-    if not all_entries:
-        raise RuntimeError("No playlist entries were downloaded.")
+    if not entries:
+        raise RuntimeError("No playlist entries downloaded.")
+
 
 if __name__ == "__main__":
     build()
